@@ -56,6 +56,11 @@ final class IncludeInterceptor
     private $fp;
 
     /**
+     * @var bool
+     */
+    private $isReplacement = false;
+
+    /**
      * @var string
      */
     private static $intercept;
@@ -102,6 +107,7 @@ final class IncludeInterceptor
             if ($including) {
                 if ($path === self::$intercept || realpath($path) === self::$intercept) {
                     $this->fp = fopen(self::$replacement, 'r');
+                    $this->isReplacement = true;
 
                     return true;
                 }
@@ -335,7 +341,15 @@ final class IncludeInterceptor
     {
         assert(is_resource($this->fp));
 
-        return fstat($this->fp);
+        $stat = fstat($this->fp);
+
+        if ($this->isReplacement && $stat !== false) {
+            // OPcache stores the compiled code under the path of the intercepted file and uses it for
+            // each replacement with the same modification time. It does not store a file without one.
+            $stat['mtime'] = 0;
+        }
+
+        return $stat;
     }
 
     public function stream_tell()

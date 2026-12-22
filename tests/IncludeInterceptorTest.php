@@ -448,4 +448,48 @@ final class IncludeInterceptorTest extends TestCase
 
         $this->addToAssertionCount(1);
     }
+
+    public function test_it_does_not_load_another_replacement_from_opcache(): void
+    {
+        if (PHP_SAPI !== 'cli' || !extension_loaded('Zend OPcache')) {
+            $this->markTestSkipped('This test needs the CLI with the OPcache extension.');
+        }
+
+        if (PHP_OS_FAMILY === 'Windows') {
+            $this->markTestSkipped('On Windows OPcache takes the modification time from the intercepted file.');
+        }
+
+        $cacheDir = sys_get_temp_dir() . '/' . uniqid('opcache', true);
+        mkdir($cacheDir);
+
+        // OPcache stores a file that is older than opcache.file_update_protection
+        // and uses the stored code while the modification time is the same
+        $time = time() - 60;
+        touch(self::$files[2], $time);
+        touch(self::$files[3], $time);
+
+        $includeInNewProcess = static function (string $replacement) use ($cacheDir): string {
+            return (string) shell_exec(sprintf(
+                '%s -d opcache.enable_cli=1 -d opcache.file_cache=%s -d opcache.file_cache_only=1 -r %s %s %s %s',
+                escapeshellarg(PHP_BINARY),
+                escapeshellarg($cacheDir),
+                escapeshellarg(
+                    'require $argv[1];'
+                    . IncludeInterceptor::class . '::intercept($argv[2], $argv[3]);'
+                    . IncludeInterceptor::class . '::enable();'
+                    . 'echo include $argv[2];'
+                ),
+                escapeshellarg(IncludeInterceptor::LOCATION),
+                escapeshellarg(self::$files[1]),
+                escapeshellarg($replacement)
+            ));
+        };
+
+        try {
+            $this->assertSame('2', $includeInNewProcess(self::$files[2]));
+            $this->assertSame('3', $includeInNewProcess(self::$files[3]));
+        } finally {
+            exec('rm -rf ' . escapeshellarg($cacheDir));
+        }
+    }
 }
